@@ -582,6 +582,9 @@ function adminRoundDetail(A, r) {
       el('div', { class: 'row' }, sel, el('button', { class: 'btn sm', onclick: () => sel.value && act('admin_set_pick', { p_round_id: r.id, p_player: p.id, p_team_id: Number(sel.value) }, 'Pick added.') }, 'Add'))));
   }
 
+  wrap.append(el('p', { class: 'muted small', style: 'margin:10px 0 0' }, r.confirmed
+    ? 'Confirmed. Reopen it if a result needs correcting.'
+    : 'Results come in from LiveScore. The round confirms itself once every pick has a result, and the next round is set up automatically. Use the buttons only to step in.'));
   wrap.append(el('div', { class: 'row', style: 'margin-top:12px' },
     !r.confirmed ? el('button', { class: 'btn ghost', onclick: () => act('admin_apply_results', { p_round_id: r.id }, n => `${n} result${n === 1 ? '' : 's'} updated from fixtures.`) }, 'Pull results from fixtures') : null,
     !r.confirmed ? el('button', { class: 'btn gold', onclick: async () => {

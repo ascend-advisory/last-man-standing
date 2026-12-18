@@ -70,14 +70,21 @@ Then WhatsApp each person something like this:
 
 ## Running it each week
 
-1. **Set up the next round** in **Admin > Rounds > + New round**. Pick the Friday the weekend starts and the end date and a 6pm Friday deadline fill in for you. Leave out international weekends. You can set up several rounds in advance.
-2. **At the deadline**, picks are revealed to everyone. Anyone who hasn't picked gets the first team alphabetically that they haven't used and that has a game.
-3. **After the weekend**, check the round in Admin. With the feed on, results will already be filled in from the 90-minute score. Fix anything by hand if needed, for example a rescheduled game. Then click **Confirm round** to knock out the losers.
-4. Click **Copy for WhatsApp** and paste the summary into the group.
+It runs itself:
 
-If everyone left goes out in the same round, the competition shows as rolled over. Start the next one from **Admin > Competition**. The pot carries across, and only players from the last competition can be ticked.
+1. **At the deadline**, picks are revealed to everyone. Anyone who hasn't picked gets the first team alphabetically that they haven't used and that has a game.
+2. **During the weekend**, results come in from LiveScore within about 30 minutes of each final whistle, based on the 90-minute score.
+3. **When every remaining pick has a result**, the round confirms itself. Losers are knocked out, and a winner or a rollover is declared.
+4. **The next round is set up straight away** for the next Friday-to-Monday weekend with Premier League, Championship or FA Cup games, so international weekends are skipped. Picks close at 6pm Friday, or one hour before the first kick-off if a game starts earlier (a bank holiday Friday, say). Its fixtures load at the same time.
 
-Round 1 (Boxing Day, 26/12 to 28/12) is already set up with a deadline of **18:00 on Friday 25/12**. Change it in Admin if you'd rather close picks earlier.
+What's left for you:
+- Tick **Paid** as the money comes in, and add or remove players.
+- Use **Copy for WhatsApp** on the board to post each round's results to the group.
+- Step in if needed: change a result or a pick in **Admin > Rounds**, **Reopen round** to undo a confirmation, or **Edit** a round's dates and deadline.
+
+If everyone left goes out in the same round, the competition shows as rolled over and no new round is created. Start the next one from **Admin > Competition**. The pot carries across, and only players from the last competition can be ticked. Once it's started, its first round is set up automatically.
+
+Round 1 (Boxing Day, 26/12 to 28/12) is already set up with a deadline of **18:00 on Friday 25/12**.
 
 ## Things to know
 

@@ -125,32 +125,12 @@ export async function run({ env = process.env, fetchFn = fetch, today = new Date
 
   if (env.TEST_FROM) return testRun({ from: env.TEST_FROM, to: env.TEST_TO || env.TEST_FROM, fetchFn, log, sb });
 
-  const addDays = (d, n) => { const x = new Date(d + 'T12:00:00Z'); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
-  let rounds = (await sb('GET', 'rounds?confirmed=eq.false&select=id,number,window_start,window_end&order=number'))
-    .filter(r => r.window_start <= addDays(today, 10) && r.window_end >= addDays(today, -4));
-  if (!rounds.length) { log('No rounds in play this week. Nothing to do.'); return { rounds: 0 }; }
-
-  // Results check (the 15-minute schedule): only fetch when a game should have finished
-  // and doesn't have a final result yet. Otherwise stop without calling LiveScore.
-  let onlyDays = null;
-  if (resultsOnly) {
-    const nowMs = now ? new Date(now).getTime() : Date.now();
-    const iso = ms => new Date(ms).toISOString();
-    const due = await sb('GET', `fixtures?select=id,kickoff,round_id,status` +
-      `&and=(kickoff.lte.${iso(nowMs - FINISH_AFTER_MIN * 60000)},kickoff.gte.${iso(nowMs - LOOKBACK_HOURS * 3600000)})` +
-      `&status=not.in.(FT,AET,PEN,PST,CANC,ABD)`);
-    if (!due.length) { log('No games due to have finished without a result. Nothing to fetch.'); return { due: 0 }; }
-    onlyDays = new Set(due.map(f => String(f.kickoff).slice(0, 10)));
-    const roundIds = new Set(due.map(f => f.round_id));
-    rounds = rounds.filter(r => roundIds.has(r.id));
-    log(`${due.length} game(s) due to have finished. Checking ${[...onlyDays].join(', ')}.`);
-  }
-
+  const nowMs = now ? new Date(now).getTime() : Date.now();
   const teams = await sb('GET', 'teams?select=id,name,division,api_team_id');
   const unmatched = new Set();
-  let total = 0;
 
-  for (const round of rounds) {
+  // Load one round's fixtures (all its days, or only some) and work out pick results.
+  const syncRound = async (round, onlyDays) => {
     const rows = [];
     for (const day of dates(round.window_start, round.window_end).filter(d => !onlyDays || onlyDays.has(d))) {
       for (const g of await readDay(day, fetchFn)) {
@@ -182,13 +162,115 @@ export async function run({ env = process.env, fetchFn = fetch, today = new Date
       const gone = have.filter(f => !seen.has(Number(f.id)) && !POSTPONED.includes(f.status)).map(f => f.id);
       if (gone.length) await sb('PATCH', `fixtures?id=in.(${gone.join(',')})`, { status: 'PST' });
     }
-
     const changed = await sb('POST', 'rpc/sync_apply_results', { p_round_id: round.id });
     log(`Round ${round.number}: ${rows.length} fixtures synced, ${changed} pick results updated.`);
-    total += rows.length;
+    return rows.length;
+  };
+
+  const finish = async extra => {
+    const rounds = await maintainRounds({ sb, fetchFn, log, nowMs, syncRound });
+    if (unmatched.size) log(`Could not match these teams (set teams.api_team_id in Supabase if one is ours):\n  ${[...unmatched].join('\n  ')}`);
+    return { ...extra, ...rounds, unmatched: [...unmatched] };
+  };
+
+  const addDays = (d, n) => { const x = new Date(d + 'T12:00:00Z'); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
+  let rounds = (await sb('GET', 'rounds?confirmed=eq.false&select=id,number,window_start,window_end&order=number'))
+    .filter(r => r.window_start <= addDays(today, 10) && r.window_end >= addDays(today, -4));
+  if (!rounds.length) { log('No rounds in play this week.'); return finish({ rounds: 0 }); }
+
+  // Results check (the 15-minute schedule): only fetch when a game should have finished
+  // and doesn't have a final result yet. Otherwise stop without calling LiveScore.
+  let onlyDays = null;
+  if (resultsOnly) {
+    const iso = ms => new Date(ms).toISOString();
+    const due = await sb('GET', `fixtures?select=id,kickoff,round_id,status` +
+      `&and=(kickoff.lte.${iso(nowMs - FINISH_AFTER_MIN * 60000)},kickoff.gte.${iso(nowMs - LOOKBACK_HOURS * 3600000)})` +
+      `&status=not.in.(FT,AET,PEN,PST,CANC,ABD)`);
+    if (!due.length) { log('No games due to have finished without a result. Nothing to fetch.'); return finish({ due: 0 }); }
+    onlyDays = new Set(due.map(f => String(f.kickoff).slice(0, 10)));
+    const roundIds = new Set(due.map(f => f.round_id));
+    rounds = rounds.filter(r => roundIds.has(r.id));
+    log(`${due.length} game(s) due to have finished. Checking ${[...onlyDays].join(', ')}.`);
   }
-  if (unmatched.size) log(`Could not match these teams (set teams.api_team_id in Supabase if one is ours):\n  ${[...unmatched].join('\n  ')}`);
-  return { rounds: rounds.length, fixtures: total, unmatched: [...unmatched] };
+
+  let total = 0;
+  for (const round of rounds) total += await syncRound(round, onlyDays);
+  return finish({ rounds: rounds.length, fixtures: total });
+}
+
+// ---------------------------------------------------------------------------
+// Rounds run themselves: confirm finished rounds, then set up the next weekend.
+// ---------------------------------------------------------------------------
+
+const DEADLINE_LOCAL = '18:00';        // 6pm Friday, UK time (rule 5)
+const DEADLINE_BEFORE_KO_MIN = 60;     // or this long before the first game, if that's earlier
+const MIN_NOTICE_HOURS = 24;           // never create a round that closes sooner than this
+const SEARCH_WEEKENDS = 8;
+
+// UK local date + time -> UTC ISO string (handles GMT and BST).
+export function ukToUtc(date, hhmm) {
+  const [y, m, d] = date.split('-').map(Number), [hh, mm] = hhmm.split(':').map(Number);
+  const guess = Date.UTC(y, m - 1, d, hh, mm);
+  const p = {}; for (const x of new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/London', hourCycle: 'h23',
+    year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }).formatToParts(new Date(guess))) p[x.type] = x.value;
+  const shownAsUtc = Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute);
+  return new Date(guess - (shownAsUtc - guess)).toISOString();
+}
+
+const ddmm = d => `${d.slice(8, 10)}/${d.slice(5, 7)}`;
+
+// Plan the next round: the first Friday-to-Monday weekend after `from` that has Premier League,
+// Championship or FA Cup games (so international weekends are skipped) and gives enough notice.
+export async function planNextRound({ from, fetchFn, nowMs, log = () => {} }) {
+  const d = new Date(from + 'T12:00:00Z');
+  while (d.getUTCDay() !== 5) d.setUTCDate(d.getUTCDate() + 1);
+  for (let w = 0; w < SEARCH_WEEKENDS; w++, d.setUTCDate(d.getUTCDate() + 7)) {
+    const fri = d.toISOString().slice(0, 10);
+    const days = dates(fri, new Date(d.getTime() + 3 * 86400000).toISOString().slice(0, 10));
+    const games = [];
+    for (const day of days) games.push(...await readDay(day, fetchFn));
+    const top = games.filter(g => ['Premier League', 'Championship'].includes(g.division) || g.division === null).length;
+    if (!games.length) { log(`Weekend of ${ddmm(fri)}: no games found.`); continue; }
+    if (!top) { log(`Weekend of ${ddmm(fri)}: international weekend (only League One and Two playing), skipped.`); continue; }
+    let deadline = ukToUtc(fri, DEADLINE_LOCAL);
+    const firstKo = games.map(g => g.kickoff).filter(Boolean).sort()[0];
+    if (firstKo) {
+      const beforeKo = new Date(new Date(firstKo).getTime() - DEADLINE_BEFORE_KO_MIN * 60000).toISOString();
+      if (beforeKo < deadline) deadline = beforeKo;
+    }
+    if (new Date(deadline).getTime() < nowMs + MIN_NOTICE_HOURS * 3600000) {
+      log(`Weekend of ${ddmm(fri)}: too close to its deadline to open now, skipped.`); continue;
+    }
+    return { window_start: fri, window_end: days[days.length - 1], deadline,
+      label: `${ddmm(fri)} to ${ddmm(days[days.length - 1])}`, games: games.length };
+  }
+  return null;
+}
+
+async function maintainRounds({ sb, fetchFn, log, nowMs, syncRound }) {
+  const confirmed = (await sb('POST', 'rpc/sync_auto_confirm', {})) || [];
+  for (const c of confirmed) {
+    log(`Round ${c.round} confirmed automatically: ${c.knocked_out} knocked out` +
+      (c.outcome === 'won' ? '. We have a winner.' : c.outcome === 'rolled_over' ? '. Everyone left went out, so the pot rolls over.' : '.'));
+  }
+  const st = await sb('POST', 'rpc/sync_round_state', {});
+  if (!st || st.status !== 'active' || st.open_rounds > 0) return { confirmed: confirmed.length };
+
+  const today = new Date(nowMs).toISOString().slice(0, 10);
+  const after = st.last_window_end && st.last_window_end >= today
+    ? new Date(new Date(st.last_window_end + 'T12:00:00Z').getTime() + 86400000).toISOString().slice(0, 10)
+    : today;
+  const plan = await planNextRound({ from: after, fetchFn, nowMs, log });
+  if (!plan) { log('No playable weekend found in the next 8 weeks, so no new round was created.'); return { confirmed: confirmed.length }; }
+  const number = await sb('POST', 'rpc/sync_create_round', {
+    p_label: plan.label, p_window_start: plan.window_start, p_window_end: plan.window_end, p_deadline: plan.deadline });
+  if (number == null) return { confirmed: confirmed.length };
+  const ukDeadline = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/London', weekday: 'short', day: '2-digit', month: '2-digit',
+    year: 'numeric', hour: '2-digit', minute: '2-digit' }).format(new Date(plan.deadline));
+  log(`Round ${number} created: games ${plan.label}, picks close ${ukDeadline} (UK time).`);
+  const [created] = await sb('GET', `rounds?select=id,number,window_start,window_end&competition_id=eq.${st.competition_id}&number=eq.${number}`);
+  if (created) await syncRound(created, null);
+  return { confirmed: confirmed.length, created: number };
 }
 
 // Test mode: show what the feed returns for a past weekend. Reads teams only, saves nothing.
