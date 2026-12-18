@@ -30,6 +30,5 @@ jobs:
         env:
           SUPABASE_URL: https://xrzwqaavtewgwtqpkfah.supabase.co   # public, same as config.js
           SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
-          API_FOOTBALL_KEY: ${{ secrets.API_FOOTBALL_KEY }}
           TEST_FROM: ${{ inputs.test_from }}
           TEST_TO: ${{ inputs.test_to }}

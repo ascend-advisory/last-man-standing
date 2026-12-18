@@ -1,8 +1,8 @@
 # Last Man Standing
 
-A pick-a-team-a-week football game for the group. Players log in with their name and a 4-digit PIN, pick a team before the deadline, and see everyone's picks once it passes. Results come in automatically from a football data feed, or you tick them off by hand.
+A pick-a-team-a-week football game for the group. Players log in with their name and a 4-digit PIN, pick a team before the deadline, and see everyone's picks once it passes. Results come in automatically from LiveScore's scores feed, and you confirm each round.
 
-Free to run: GitHub Pages hosts the app, Supabase holds the data and API-Football supplies fixtures and results.
+Free to run: GitHub Pages hosts the app, Supabase holds the data and LiveScore's public feed supplies fixtures and results.
 
 **Allow about 30 minutes for setup. Round 1 is Boxing Day, so it needs to be live by Christmas Day.**
 
@@ -35,29 +35,25 @@ Free to run: GitHub Pages hosts the app, Supabase holds the data and API-Footbal
 
 The publishable key in `config.js` is safe to have in a public repo. The database only lets it call the game's functions, and those check each player's PIN.
 
-## 3. Connect the results feed (API-Football)
+## 3. Results feed (LiveScore)
 
-1. Sign up at [dashboard.api-football.com](https://dashboard.api-football.com) (free, no card). Copy your **API key** from **Account > My Access**.
-2. In your GitHub repo go to **Settings > Secrets and variables > Actions > New repository secret** and add three secrets:
+Fixtures and results come from the public scores feed behind livescore.com. It's free and needs no key. It covers the Premier League, Championship, League One, League Two and the FA Cup, and it gives the 90-minute score separately, so extra time and penalties never count.
 
-   | Name | Value |
-   |---|---|
-   | `SUPABASE_URL` | Your Project URL |
-   | `SUPABASE_SERVICE_KEY` | Your **secret** key (not the publishable one) |
-   | `API_FOOTBALL_KEY` | Your API-Football key |
+The only secret needed is in **Settings > Secrets and variables > Actions**:
 
-3. Open the **Actions** tab. If asked, click **I understand my workflows, go ahead and enable them**.
-4. Click **Sync fixtures and results > Run workflow > Run workflow**. After about 30 seconds click into the run to see the log.
-   - **It works** if you see something like `Round 1: 87 fixtures synced`. In the app's Admin tab, round 1 will show the fixtures loaded, and players will only see teams with a game that weekend.
-   - **It fails** with "API-Football refused season 2026 on your plan" if the free plan doesn't cover the current season. See the next section.
+| Name | Value |
+|---|---|
+| `SUPABASE_SERVICE_KEY` | Your Supabase **secret** key (`sb_secret_...`) |
 
-After that it runs on its own: every 2 hours from Friday to Monday, after the Monday night games, and on Wednesday and Thursday to load the next weekend's fixtures. That uses about 60 of the 100 free requests a day.
+It runs on its own: every 2 hours from Friday to Monday, after the Monday night games, and on Wednesday and Thursday to load the next weekend's fixtures.
 
-### If the feed doesn't work
+**To check it by hand:** open **Actions > Sync fixtures and results > Run workflow**.
+- Leave the dates blank for a normal sync.
+- Put in past dates (for example `2026-12-12` and `2026-12-14`) to see what it reads for that weekend and how each pick would have been scored. Nothing is saved.
 
-You have two options:
-- **Pay for API-Football Pro** (about $19 a month) and keep it automatic, or
-- **Run it by hand.** Disable the workflow (**Actions > Sync fixtures and results > ... > Disable workflow**). Players can pick any of the 92 clubs, so they need to check their team is playing. After each weekend, mark each pick **Won**, **Out** or **PP** (postponed) in the Admin tab.
+### If the feed stops working
+
+LiveScore's feed isn't an official, documented service, so they could change it without warning. If that happens, the sync log says so plainly and nothing is changed. Enter results by hand in the Admin tab (**Won**, **Out** or **PP**) until it's fixed. Players can still pick and the game carries on as normal.
 
 ## 4. Add the players
 
@@ -96,5 +92,5 @@ Round 1 (Boxing Day, 26/12 to 28/12) is already set up with a deadline of **18:0
 | `config.js` | Your Supabase URL and publishable key |
 | `rules.pdf` | The rules, linked from the app |
 | `supabase/schema.sql` | The database, game logic and the 2026/27 clubs |
-| `scripts/sync.mjs` | Pulls fixtures and results from API-Football |
+| `scripts/sync.mjs` | Pulls fixtures and results from LiveScore |
 | `.github/workflows/sync.yml` | Runs the sync on a schedule |
