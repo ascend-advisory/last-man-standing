@@ -576,7 +576,8 @@ function adminCompetition(A) {
   const body = el('div', { class: 'body' });
   if (c) {
     body.append(el('div', { class: 'list-row' }, el('div', {}, el('div', { class: 'nm' }, c.name),
-      el('div', { class: 'muted small' }, `Entry ${money(c.entry_fee)} · Carried in ${money(c.carried_pot)} · Pot ${money(c.pot)}`),
+      el('div', { class: 'muted small' }, `Entry ${money(c.entry_fee)} · Carried in ${money(c.carried_pot)} · Pot ${money(c.pot)} received` +
+        (Number(c.pot_due) > 0 ? ` · ${money(c.pot_due)} still to collect` : '')),
       el('div', { class: 'muted small' }, `Paid: ${A.players.filter(p => p.entered && p.paid).length} of ${A.players.filter(p => p.entered).length}` +
         (A.players.some(p => p.entered && p.paid_claimed && !p.paid) ? ` · Says paid, to check: ${A.players.filter(p => p.entered && p.paid_claimed && !p.paid).length}` : ''))),
       el('span', { class: 'status ' + (c.status === 'active' ? 'in' : 'champ') },

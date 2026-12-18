@@ -139,9 +139,17 @@ language sql stable security definer set search_path = public, extensions as $$
   select * from competitions order by id desc limit 1
 $$;
 
+-- The pot is money actually received: entries ticked as Paid, plus any carried-over pot.
 create or replace function _pot(p_comp int) returns numeric
 language sql stable security definer set search_path = public, extensions as $$
-  select c.carried_pot + c.entry_fee * (select count(*) from entries e where e.competition_id = c.id)
+  select c.carried_pot + c.entry_fee * (select count(*) from entries e where e.competition_id = c.id and e.paid)
+    from competitions c where c.id = p_comp
+$$;
+
+-- Entry fees still to collect (entered but not ticked as Paid).
+create or replace function _pot_due(p_comp int) returns numeric
+language sql stable security definer set search_path = public, extensions as $$
+  select c.entry_fee * (select count(*) from entries e where e.competition_id = c.id and not e.paid)
     from competitions c where c.id = p_comp
 $$;
 
@@ -512,7 +520,7 @@ begin
   return json_build_object(
     'competition', case when c.id is null then null else json_build_object(
        'id', c.id, 'name', c.name, 'entry_fee', c.entry_fee, 'carried_pot', c.carried_pot,
-       'pot', _pot(c.id), 'status', c.status, 'join_code', c.join_code, 'pay_link', c.pay_link,
+       'pot', _pot(c.id), 'pot_due', _pot_due(c.id), 'status', c.status, 'join_code', c.join_code, 'pay_link', c.pay_link,
        'signups_open', c.join_code is not null and c.status = 'active' and c.carried_pot = 0
             and not exists (select 1 from rounds where competition_id = c.id and deadline <= now()),
        'winner', (select name from players where id = c.winner_id)) end,
