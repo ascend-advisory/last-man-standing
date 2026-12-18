@@ -415,13 +415,13 @@ function renderRules() {
         'Each week, pick one team to win from the Premier League, Championship, League One or League Two.',
         "Your team must win in 90 minutes. Draw or lose and you're out. Extra time and penalties don't count.",
         'You can only use each team once.',
-        "Submit your pick in the app by 6pm Friday. Everyone's picks are revealed once the deadline passes.",
+        "Submit your pick in the app by 6pm Friday, or an hour before the first game if one kicks off earlier (bank holidays). Everyone's picks are revealed once the deadline passes.",
         "Miss the deadline and you'll get the first team alphabetically from those four divisions that you haven't used yet and that has a game."], 2),
       sec('b', 'Which games count', [
         'Weekend fixtures only, Friday to Monday.',
         'FA Cup games count if played Friday to Monday, but only the 90-minute result counts.',
         'International weekends are skipped.',
-        'Over Christmas and Easter, Matt will confirm which round counts and when picks are due.'], 7),
+        'Over Christmas, New Year and Easter, a round still runs Friday to Monday. The app shows when picks close.'], 7),
       sec('r', 'Postponements', [
         "If your team's game is postponed or abandoned, you go through and can still use that team later.",
         "The app won't let you pick a game that's already been postponed."], 11),
