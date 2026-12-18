@@ -739,6 +739,13 @@ setInterval(() => {
 }, 120000);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && S.token && S.tab !== 'admin') refresh(); });
 
+// Opened an invite link while already logged in: say so, and tidy the address.
+if (S.token && S.joinCode) {
+  history.replaceState(null, '', location.pathname);
+  S.joinCode = ''; S.loginMode = 'login';
+  setTimeout(() => toast(`You're already in as ${S.name || 'yourself'}. To see the join screen, log out or use a private window.`), 600);
+}
+
 render();
 refresh();
 })();
