@@ -1,0 +1,24 @@
+name: Sync fixtures and results
+
+on:
+  schedule:
+    # Times are UTC (same as UK time in winter, one hour behind in summer).
+    - cron: '15 */2 * * 5,6,0,1'   # every 2 hours, Friday to Monday
+    - cron: '15 0,7 * * 2'         # Tuesday, after Monday night games
+    - cron: '30 8 * * 3,4'         # Wednesday and Thursday: load the coming weekend's fixtures
+  workflow_dispatch:               # lets you run it by hand from the Actions tab
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: node scripts/sync.mjs
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+          API_FOOTBALL_KEY: ${{ secrets.API_FOOTBALL_KEY }}
