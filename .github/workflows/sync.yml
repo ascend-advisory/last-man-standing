@@ -2,10 +2,16 @@ name: Sync fixtures and results
 
 on:
   schedule:
-    # Times are UTC (same as UK time in winter, one hour behind in summer).
-    - cron: '15 */2 * * 5,6,0,1'   # every 2 hours, Friday to Monday
-    - cron: '15 0,7 * * 2'         # Tuesday, after Monday night games
-    - cron: '30 8 * * 3,4'         # Wednesday and Thursday: load the coming weekend's fixtures
+    # Times are UTC (UK time in winter, one hour behind UK time in summer).
+    # Results: every 15 minutes, Friday to Monday. Each run first checks the database
+    # for games that kicked off 110+ minutes ago without a final result, and only then
+    # fetches scores, so it follows the real kick-off times (Friday night, 12:30, 15:00,
+    # 17:30, Sunday slots, Monday night, bank holidays) with no timetable to keep.
+    - cron: '*/15 11-23 * * 5,6,0,1'
+    - cron: '*/15 0 * * 6,0,1,2'
+    # Full sync: load the coming weekend's fixtures, catch moved games, tidy up after.
+    - cron: '30 8 * * 3,4,5'
+    - cron: '15 7 * * 2'
   workflow_dispatch:               # lets you run it by hand from the Actions tab
     inputs:
       test_from:
@@ -32,3 +38,4 @@ jobs:
           SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
           TEST_FROM: ${{ inputs.test_from }}
           TEST_TO: ${{ inputs.test_to }}
+          SCHEDULE: ${{ github.event.schedule }}

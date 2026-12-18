@@ -45,7 +45,10 @@ The only secret needed is in **Settings > Secrets and variables > Actions**:
 |---|---|
 | `SUPABASE_SERVICE_KEY` | Your Supabase **secret** key (`sb_secret_...`) |
 
-It runs on its own: every 2 hours from Friday to Monday, after the Monday night games, and on Wednesday and Thursday to load the next weekend's fixtures.
+It runs on its own, following the actual kick-off times:
+
+- **Results:** every 15 minutes from Friday to Monday, it checks for any game that kicked off more than 110 minutes ago and still has no final result. If there's none, it stops straight away. If there is one, it fetches that day's scores and keeps checking every 15 minutes until the result is in (extra time included). Results usually appear within about 30 minutes of the final whistle.
+- **Fixtures:** a full refresh on Wednesday, Thursday and Friday mornings loads the coming weekend's games, and a Tuesday morning sweep catches anything moved.
 
 **To check it by hand:** open **Actions > Sync fixtures and results > Run workflow**.
 - Leave the dates blank for a normal sync.

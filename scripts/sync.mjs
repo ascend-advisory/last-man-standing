@@ -93,7 +93,17 @@ export async function readDay(day, fetchFn) {
   return games;
 }
 
-export async function run({ env = process.env, fetchFn = fetch, today = new Date().toISOString().slice(0, 10), log = console.log } = {}) {
+// A game is checked for a result from this many minutes after kick-off
+// (90 minutes plus half-time and stoppage time), every 15 minutes until it has one.
+const FINISH_AFTER_MIN = 110;
+const LOOKBACK_HOURS = 12;
+
+// Which schedule entry started this run (GitHub passes the cron line). The 15-minute
+// entry only checks for results; everything else is a full sync of the round.
+const RESULTS_SCHEDULE = /^\*\/15 /;
+
+export async function run({ env = process.env, fetchFn = fetch, today = new Date().toISOString().slice(0, 10), now = null, log = console.log } = {}) {
+  const resultsOnly = RESULTS_SCHEDULE.test(env.SCHEDULE || '');
   const SUPABASE_SERVICE_KEY = (env.SUPABASE_SERVICE_KEY || '').trim();
   if (!env.SUPABASE_URL || !SUPABASE_SERVICE_KEY) throw new Error('Missing SUPABASE_URL or SUPABASE_SERVICE_KEY.');
   const SUPABASE_URL = env.SUPABASE_URL.trim().replace(/\/+$/, '').replace(/\/rest\/v1$/, '');
@@ -116,9 +126,25 @@ export async function run({ env = process.env, fetchFn = fetch, today = new Date
   if (env.TEST_FROM) return testRun({ from: env.TEST_FROM, to: env.TEST_TO || env.TEST_FROM, fetchFn, log, sb });
 
   const addDays = (d, n) => { const x = new Date(d + 'T12:00:00Z'); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
-  const rounds = (await sb('GET', 'rounds?confirmed=eq.false&select=id,number,window_start,window_end&order=number'))
+  let rounds = (await sb('GET', 'rounds?confirmed=eq.false&select=id,number,window_start,window_end&order=number'))
     .filter(r => r.window_start <= addDays(today, 10) && r.window_end >= addDays(today, -4));
   if (!rounds.length) { log('No rounds in play this week. Nothing to do.'); return { rounds: 0 }; }
+
+  // Results check (the 15-minute schedule): only fetch when a game should have finished
+  // and doesn't have a final result yet. Otherwise stop without calling LiveScore.
+  let onlyDays = null;
+  if (resultsOnly) {
+    const nowMs = now ? new Date(now).getTime() : Date.now();
+    const iso = ms => new Date(ms).toISOString();
+    const due = await sb('GET', `fixtures?select=id,kickoff,round_id,status` +
+      `&and=(kickoff.lte.${iso(nowMs - FINISH_AFTER_MIN * 60000)},kickoff.gte.${iso(nowMs - LOOKBACK_HOURS * 3600000)})` +
+      `&status=not.in.(FT,AET,PEN,PST,CANC,ABD)`);
+    if (!due.length) { log('No games due to have finished without a result. Nothing to fetch.'); return { due: 0 }; }
+    onlyDays = new Set(due.map(f => String(f.kickoff).slice(0, 10)));
+    const roundIds = new Set(due.map(f => f.round_id));
+    rounds = rounds.filter(r => roundIds.has(r.id));
+    log(`${due.length} game(s) due to have finished. Checking ${[...onlyDays].join(', ')}.`);
+  }
 
   const teams = await sb('GET', 'teams?select=id,name,division,api_team_id');
   const unmatched = new Set();
@@ -126,7 +152,7 @@ export async function run({ env = process.env, fetchFn = fetch, today = new Date
 
   for (const round of rounds) {
     const rows = [];
-    for (const day of dates(round.window_start, round.window_end)) {
+    for (const day of dates(round.window_start, round.window_end).filter(d => !onlyDays || onlyDays.has(d))) {
       for (const g of await readDay(day, fetchFn)) {
         const home = matchTeam(g.home, teams, g.division);
         const away = matchTeam(g.away, teams, g.division);
@@ -149,10 +175,13 @@ export async function run({ env = process.env, fetchFn = fetch, today = new Date
     if (rows.length) await sb('POST', 'fixtures?on_conflict=id', rows, { Prefer: 'resolution=merge-duplicates,return=minimal' });
 
     // A game moved outside the weekend no longer appears in it: treat it as postponed.
-    const have = await sb('GET', `fixtures?round_id=eq.${round.id}&select=id,status`);
-    const seen = new Set(rows.map(r => r.id));
-    const gone = have.filter(f => !seen.has(Number(f.id)) && !POSTPONED.includes(f.status)).map(f => f.id);
-    if (gone.length) await sb('PATCH', `fixtures?id=in.(${gone.join(',')})`, { status: 'PST' });
+    // Only on a full sync, which reads every day of the round.
+    if (!onlyDays) {
+      const have = await sb('GET', `fixtures?round_id=eq.${round.id}&select=id,status`);
+      const seen = new Set(rows.map(r => r.id));
+      const gone = have.filter(f => !seen.has(Number(f.id)) && !POSTPONED.includes(f.status)).map(f => f.id);
+      if (gone.length) await sb('PATCH', `fixtures?id=in.(${gone.join(',')})`, { status: 'PST' });
+    }
 
     const changed = await sb('POST', 'rpc/sync_apply_results', { p_round_id: round.id });
     log(`Round ${round.number}: ${rows.length} fixtures synced, ${changed} pick results updated.`);
