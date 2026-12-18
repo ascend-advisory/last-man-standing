@@ -10,7 +10,9 @@ const store = {
 const S = {
   token: store.get('lms_token'), name: store.get('lms_name'),
   state: null, admin: null, tab: 'pick', search: '', div: 'All',
-  adminRound: null, offset: 0, adminTimer: null
+  adminRound: null, offset: 0, adminTimer: null,
+  joinCode: new URLSearchParams(location.search).get('join') || '',
+  loginMode: new URLSearchParams(location.search).get('join') ? 'join' : 'login'
 };
 
 /* ---------------- helpers ---------------- */
@@ -149,30 +151,89 @@ function signOut(expired) {
 /* ---------------- login ---------------- */
 
 function renderLogin() {
+  const done = r => {
+    S.token = r.token; S.name = r.name;
+    store.set('lms_token', r.token); store.set('lms_name', r.name);
+    S.tab = 'pick';
+    if (S.joinCode) history.replaceState(null, '', location.pathname);
+    S.joinCode = '';
+  };
+  const tabs = el('div', { class: 'filters', style: 'justify-content:center;margin:0 0 14px' },
+    el('button', { type: 'button', class: S.loginMode === 'login' ? 'on' : '', onclick: () => { S.loginMode = 'login'; render(); } }, 'Log in'),
+    el('button', { type: 'button', class: S.loginMode === 'join' ? 'on' : '', onclick: () => { S.loginMode = 'join'; render(); } }, 'New here? Join'));
   const err = el('div', { class: 'err' });
-  const name = el('input', { type: 'text', autocomplete: 'username', placeholder: 'Your name', value: S.name || '' });
-  const pin = el('input', { class: 'pin', type: 'password', inputmode: 'numeric', pattern: '[0-9]*', maxlength: '4', autocomplete: 'current-password', placeholder: '••••' });
-  const btn = el('button', { class: 'btn gold', type: 'submit' }, 'Log in');
-  const form = el('form', {
-    onsubmit: async e => {
-      e.preventDefault(); err.textContent = ''; btn.disabled = true;
-      try {
-        const r = await call('login', { p_name: name.value, p_pin: pin.value });
-        if (!r.ok) { err.textContent = r.error; btn.disabled = false; return; }
-        S.token = r.token; S.name = r.name;
-        store.set('lms_token', r.token); store.set('lms_name', r.name);
-        S.tab = 'pick';
-        await refresh();
-      } catch (ex) { err.textContent = ex.message; btn.disabled = false; }
-    }
-  },
-    el('label', { class: 'f' }, 'Name'), name,
-    el('label', { class: 'f' }, '4-digit PIN'), pin,
-    btn, err,
-    el('p', { class: 'muted small', style: 'margin:10px 0 0' }, 'Your PIN comes from the organiser by WhatsApp.'));
+  const pinInput = (ph, ac) => el('input', { class: 'pin', type: 'password', inputmode: 'numeric', pattern: '[0-9]*', maxlength: '4', autocomplete: ac, placeholder: ph || '••••' });
+  let form;
+  if (S.loginMode === 'join') {
+    const name = el('input', { type: 'text', autocomplete: 'username', maxlength: '20', placeholder: 'Name everyone will see' });
+    const pin = pinInput('••••', 'new-password'), pin2 = pinInput('••••', 'new-password');
+    const code = el('input', { type: 'text', autocapitalize: 'characters', placeholder: 'From the WhatsApp group', value: S.joinCode });
+    const info = el('p', { class: 'muted small', style: 'margin:0 0 12px' }, 'Checking sign-ups…');
+    call('sign_up_status').then(st => {
+      if (!st) { info.textContent = ''; return; }
+      info.textContent = st.open
+        ? `Entry ${money(st.entry_fee)}. Sign-ups close ${st.closes ? fmtDTFull(st.closes) : 'at the first deadline'}.`
+        : 'Sign-ups are closed. Speak to Lighty if you want in.';
+    }).catch(() => { info.textContent = ''; });
+    const btn = el('button', { class: 'btn gold', type: 'submit' }, 'Join');
+    form = el('form', {
+      onsubmit: async e => {
+        e.preventDefault(); err.textContent = '';
+        if (pin.value !== pin2.value) { err.textContent = "The two PINs don't match."; return; }
+        btn.disabled = true;
+        try {
+          const r = await call('sign_up', { p_name: name.value, p_pin: pin.value, p_code: code.value });
+          if (!r.ok) { err.textContent = r.error; btn.disabled = false; return; }
+          done(r);
+          await refresh();
+          toast(`You're in, ${r.name}. Remember your PIN.`);
+        } catch (ex) { err.textContent = ex.message; btn.disabled = false; }
+      }
+    }, info,
+      el('label', { class: 'f' }, 'Your name'), name,
+      el('label', { class: 'f' }, 'Choose a 4-digit PIN'), pin,
+      el('label', { class: 'f' }, 'PIN again'), pin2,
+      el('label', { class: 'f' }, 'Join code'), code,
+      btn, err);
+  } else {
+    const name = el('input', { type: 'text', autocomplete: 'username', placeholder: 'Your name', value: S.name || '' });
+    const pin = pinInput('••••', 'current-password');
+    const btn = el('button', { class: 'btn gold', type: 'submit' }, 'Log in');
+    form = el('form', {
+      onsubmit: async e => {
+        e.preventDefault(); err.textContent = ''; btn.disabled = true;
+        try {
+          const r = await call('login', { p_name: name.value, p_pin: pin.value });
+          if (!r.ok) { err.textContent = r.error; btn.disabled = false; return; }
+          done(r);
+          await refresh();
+        } catch (ex) { err.textContent = ex.message; btn.disabled = false; }
+      }
+    },
+      el('label', { class: 'f' }, 'Name'), name,
+      el('label', { class: 'f' }, '4-digit PIN'), pin,
+      btn, err,
+      el('p', { class: 'muted small', style: 'margin:10px 0 0' }, 'Forgotten your PIN? Ask Lighty to reset it.'));
+  }
   return el('div', { class: 'login' },
     el('span', { class: 'kicker' }, 'One pick. One life. One winner.'),
-    el('h1', {}, 'Last Man Standing'), form);
+    el('h1', {}, 'Last Man Standing'),
+    el('div', { class: 'login-card' }, tabs, form));
+}
+
+async function changePin() {
+  const inp = ph => el('input', { type: 'password', inputmode: 'numeric', maxlength: '4', placeholder: ph,
+    style: 'width:100%;padding:10px;font-size:18px;letter-spacing:6px;text-align:center;border:1px solid #cfd6cf;border-radius:8px;margin:4px 0 10px' });
+  const oldP = inp('Current PIN'), newP = inp('New PIN'), newP2 = inp('New PIN again');
+  const ok = await modal('Change your PIN', el('div', {}, oldP, newP, newP2,
+    el('p', { class: 'muted small', style: 'margin:0' }, 'Any other phones logged in as you will be logged out.')),
+    [{ label: 'Cancel', cls: 'ghost', value: false }, { label: 'Change PIN', cls: 'gold', value: true }]);
+  if (!ok) return;
+  if (newP.value !== newP2.value) { toast("The new PINs don't match.", true); return; }
+  try {
+    const r = await call('change_pin', { p_token: S.token, p_old: oldP.value, p_new: newP.value });
+    toast(r.ok ? 'PIN changed.' : r.error, !r.ok);
+  } catch (e) { toast(e.message, true); }
 }
 
 /* ---------------- main shell ---------------- */
@@ -193,7 +254,9 @@ function render() {
   const alive = st.players.filter(p => p.sort_alive).length;
   const header = el('header', {},
     el('div', {}, el('div', { class: 'comp' }, c ? c.name : 'Last Man Standing'), el('h1', {}, 'Last Man Standing')),
-    el('div', { class: 'who' }, st.me.name, el('br'), el('button', { onclick: () => signOut() }, 'Log out')));
+    el('div', { class: 'who' }, st.me.name, el('br'),
+      el('button', { onclick: () => changePin() }, 'PIN'), ' ',
+      el('button', { onclick: () => signOut() }, 'Log out')));
 
   const strip = c ? el('div', { class: 'board-strip' },
     el('div', {}, el('div', { class: 'v' }, money(c.pot)), el('div', { class: 'l' }, 'Pot')),
@@ -465,6 +528,31 @@ function adminCompetition(A) {
       el('div', { class: 'muted small' }, `Paid: ${A.players.filter(p => p.entered && p.paid).length} of ${A.players.filter(p => p.entered).length}`)),
       el('span', { class: 'status ' + (c.status === 'active' ? 'in' : 'champ') },
         c.status === 'active' ? 'Running' : c.status === 'won' ? `Won by ${c.winner}` : 'Rolled over')));
+  }
+  if (c && c.status === 'active') {
+    const code = el('input', { value: c.join_code || '', placeholder: 'e.g. LIGHTY26', autocapitalize: 'characters' });
+    const link = c.join_code ? `${location.origin}${location.pathname}?join=${encodeURIComponent(c.join_code)}` : '';
+    const firstDeadline = (A.rounds[0] || {}).deadline;
+    const invite = () => [
+      '🏆 *Last Man Standing* is on!',
+      `${money(c.entry_fee)} entry, pick one team to win each weekend, last one standing takes the pot.`,
+      '', `Join here: ${link}`, 'Pick a name and a 4-digit PIN.',
+      firstDeadline ? `Sign-ups and first picks close ${fmtDTFull(firstDeadline)}.` : '',
+      'Rules are in the app.'].filter((l, i, a) => l !== '' || a[i - 1] !== '').join('\n');
+    body.append(el('div', { style: 'margin-top:12px' },
+      el('div', { class: 'nm', style: 'font-weight:700' }, 'Sign-ups'),
+      el('p', { class: 'muted small', style: 'margin:2px 0 8px' }, c.signups_open
+        ? `Open: anyone with the code can join until ${firstDeadline ? fmtDTFull(firstDeadline) : 'the first deadline'}. New players show as unpaid below.`
+        : c.carried_pot > 0 ? 'Closed: a rollover competition is only for players from the last one. Add them below.'
+        : c.join_code ? 'Closed: the first pick deadline has passed. You can still add players by hand.'
+        : 'Closed. Set a join code to let people sign themselves up.'),
+      el('div', { class: 'row' },
+        el('label', { class: 'f' }, 'Join code', code),
+        el('button', { class: 'btn', onclick: () => act('admin_set_join_code', { p_code: code.value }, code.value.trim() ? 'Join code saved.' : 'Sign-ups switched off.') }, 'Save'),
+        c.join_code ? el('button', { class: 'btn ghost', onclick: () => act('admin_set_join_code', { p_code: '' }, 'Sign-ups switched off.') }, 'Turn off') : null),
+      c.signups_open ? el('div', { class: 'row', style: 'margin-top:8px' },
+        el('button', { class: 'btn gold', onclick: () => copyText(invite()) }, 'Copy invite for WhatsApp'),
+        el('button', { class: 'btn ghost', onclick: () => copyText(link) }, 'Copy link')) : null));
   }
   if (!c || c.status !== 'active') {
     const rolled = c && c.status === 'rolled_over';

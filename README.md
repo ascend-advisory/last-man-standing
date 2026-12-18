@@ -58,15 +58,15 @@ It runs on its own, following the actual kick-off times:
 
 LiveScore's feed isn't an official, documented service, so they could change it without warning. If that happens, the sync log says so plainly and nothing is changed. Enter results by hand in the Admin tab (**Won**, **Out** or **PP**) until it's fixed. Players can still pick and the game carries on as normal.
 
-## 4. Add the players
+## 4. Get people signed up
 
-In the app, go to **Admin > Players**. Add each person with a name and PIN (**Random PIN** makes one up), and leave **Enter them in the current competition** ticked. Tick **Paid** as the £20s come in.
+**Let them sign themselves up (easiest).** In **Admin > Competition > Sign-ups**, set a join code (for example `LIGHTY26`) and click **Save**. Then click **Copy invite for WhatsApp** and paste it into the group. The invite link has the code built in, so people only choose a name and a 4-digit PIN. They're entered straight away and show as unpaid. Tick **Paid** as the £20s come in.
 
-Then WhatsApp each person something like this:
+Sign-ups close automatically at the first pick deadline. They stay closed for a rollover competition, which is only for the previous players. Click **Turn off** to close them sooner.
 
-> You're in for Last Man Standing 🏆 Log in here: https://YOUR-GITHUB-NAME.github.io/last-man-standing/
-> Name: Tom · PIN: 4821
-> First picks are due by 6pm on 25/12 for the Boxing Day games. Rules are in the app.
+**Or add people yourself** in **Admin > Players**, with a name and PIN (**Random PIN** makes one up), and send them the link and PIN.
+
+Players can change their own PIN with the **PIN** button at the top of the app. If someone forgets theirs, use **Reset PIN** in Admin.
 
 ## Running it each week
 
@@ -78,7 +78,7 @@ It runs itself:
 4. **The next round is set up straight away** for the next Friday-to-Monday weekend with Premier League, Championship or FA Cup games, so international weekends are skipped. Picks close at 6pm Friday, or one hour before the first kick-off if a game starts earlier (a bank holiday Friday, say). Its fixtures load at the same time.
 
 What's left for you:
-- Tick **Paid** as the money comes in, and add or remove players.
+- Post the invite before the first round, tick **Paid** as the money comes in, and add or remove players.
 - Use **Copy for WhatsApp** on the board to post each round's results to the group.
 - Step in if needed: change a result or a pick in **Admin > Rounds**, **Reopen round** to undo a confirmation, or **Edit** a round's dates and deadline.
 
