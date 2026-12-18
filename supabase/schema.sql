@@ -19,6 +19,7 @@ create table competitions (
   status        text not null default 'active' check (status in ('active','won','rolled_over')),
   winner_id     uuid,
   join_code     text,                -- players sign themselves up with this; null = sign-ups closed
+  pay_link      text,                -- Monzo.me (or similar) link players pay their entry through
   created_at    timestamptz not null default now()
 );
 
@@ -37,6 +38,7 @@ create table entries (
   competition_id   int  not null references competitions on delete cascade,
   player_id        uuid not null references players on delete cascade,
   paid             boolean not null default false,
+  paid_claimed     boolean not null default false,   -- player tapped "I've paid", not yet checked
   eliminated_round int,
   primary key (competition_id, player_id)
 );
@@ -251,6 +253,14 @@ language sql stable security definer set search_path = public, extensions as $$
    order by _is_postponed(f.status), f.kickoff limit 1
 $$;
 
+-- Entered, not admin, and hasn't paid or said they've paid: the app shows the pay screen.
+create or replace function _must_pay(p_comp int, p_player uuid) returns boolean
+language sql stable security definer set search_path = public, extensions as $$
+  select exists (select 1 from entries e join players p on p.id = e.player_id
+                  where e.competition_id = p_comp and e.player_id = p_player
+                    and not p.is_admin and not e.paid and not e.paid_claimed)
+$$;
+
 -- ---------------------------------------------------------------------
 -- Player functions (called from the web app)
 -- ---------------------------------------------------------------------
@@ -309,12 +319,15 @@ begin
     'me', json_build_object(
       'id', me.id, 'name', me.name, 'is_admin', me.is_admin,
       'entered', exists (select 1 from entries where competition_id = c.id and player_id = me.id),
+      'paid', coalesce((select paid from entries where competition_id = c.id and player_id = me.id), false),
+      'paid_claimed', coalesce((select paid_claimed from entries where competition_id = c.id and player_id = me.id), false),
+      'must_pay', _must_pay(c.id, me.id),
       'alive', case when v_open.id is not null then _alive(c.id, me.id, v_open.number)
                     else exists (select 1 from entries where competition_id = c.id and player_id = me.id
                                    and eliminated_round is null) end),
     'competition', json_build_object(
       'id', c.id, 'name', c.name, 'entry_fee', c.entry_fee, 'carried_pot', c.carried_pot,
-      'pot', _pot(c.id), 'status', c.status,
+      'pot', _pot(c.id), 'status', c.status, 'pay_link', c.pay_link,
       'winner', (select name from players where id = c.winner_id),
       'entrants', (select count(*) from entries where competition_id = c.id)),
     'open_round', case when v_open.id is null then null else json_build_object(
@@ -374,6 +387,7 @@ begin
    where competition_id = c.id and deadline > now() order by deadline limit 1;
   if v_open.id is null then raise exception 'Picks are closed. The next round has not been set up yet.'; end if;
   if not _alive(c.id, me.id, v_open.number) then raise exception 'You are out of this competition.'; end if;
+  if _must_pay(c.id, me.id) then raise exception 'Pay your entry first, then tap I''ve paid.'; end if;
   if not exists (select 1 from teams where id = p_team_id) then raise exception 'Unknown team.'; end if;
   if _team_used(c.id, me.id, p_team_id, v_open.id) then raise exception 'You have already used that team.'; end if;
   if not _team_playable(v_open.id, p_team_id) then
@@ -463,6 +477,26 @@ language sql stable security definer set search_path = public, extensions as $$
 $$;
 
 
+-- Player says they've paid. Lets them into the app; Lighty checks and ticks Paid.
+create or replace function claim_paid(p_token text) returns json
+language plpgsql security definer set search_path = public, extensions as $$
+declare me players; c competitions;
+begin
+  me := _me(p_token);
+  c := _comp();
+  update entries set paid_claimed = true where competition_id = c.id and player_id = me.id;
+  return get_state(p_token);
+end $$;
+
+create or replace function admin_set_pay_link(p_token text, p_link text) returns void
+language plpgsql security definer set search_path = public, extensions as $$
+declare v text := nullif(trim(coalesce(p_link, '')), '');
+begin
+  perform _admin(p_token);
+  if v is not null and v !~ '^https://' then raise exception 'The payment link should start with https://'; end if;
+  update competitions set pay_link = v where id = (_comp()).id;
+end $$;
+
 -- ---------------------------------------------------------------------
 -- Admin functions
 -- ---------------------------------------------------------------------
@@ -478,13 +512,14 @@ begin
   return json_build_object(
     'competition', case when c.id is null then null else json_build_object(
        'id', c.id, 'name', c.name, 'entry_fee', c.entry_fee, 'carried_pot', c.carried_pot,
-       'pot', _pot(c.id), 'status', c.status, 'join_code', c.join_code,
+       'pot', _pot(c.id), 'status', c.status, 'join_code', c.join_code, 'pay_link', c.pay_link,
        'signups_open', c.join_code is not null and c.status = 'active' and c.carried_pot = 0
             and not exists (select 1 from rounds where competition_id = c.id and deadline <= now()),
        'winner', (select name from players where id = c.winner_id)) end,
     'players', coalesce((select json_agg(json_build_object(
         'id', p.id, 'name', p.name, 'is_admin', p.is_admin,
         'entered', e.player_id is not null, 'paid', coalesce(e.paid, false),
+        'paid_claimed', coalesce(e.paid_claimed, false),
         'eliminated_round', e.eliminated_round,
         'locked', p.locked_until is not null and p.locked_until > now()) order by lower(p.name))
       from players p left join entries e on e.player_id = p.id and e.competition_id = c.id), '[]'::json),
@@ -544,7 +579,9 @@ begin
   if c.id is null then raise exception 'No competition yet.'; end if;
   if p_entered then
     insert into entries (competition_id, player_id, paid) values (c.id, p_player, coalesce(p_paid, false))
-    on conflict (competition_id, player_id) do update set paid = coalesce(p_paid, entries.paid);
+    on conflict (competition_id, player_id) do update
+      set paid = coalesce(p_paid, entries.paid),
+          paid_claimed = case when p_paid is false then false else entries.paid_claimed end;
   else
     delete from picks where player_id = p_player
        and round_id in (select id from rounds where competition_id = c.id);
@@ -754,8 +791,8 @@ begin
     select array_agg(id) into v_ids from unnest(v_ids) id
      where id in (select player_id from entries where competition_id = c.id);
   end if;
-  insert into competitions (name, entry_fee, carried_pot)
-  values (coalesce(nullif(trim(p_name), ''), 'Last Man Standing'), coalesce(p_entry_fee, 20), v_carry)
+  insert into competitions (name, entry_fee, carried_pot, pay_link)
+  values (coalesce(nullif(trim(p_name), ''), 'Last Man Standing'), coalesce(p_entry_fee, 20), v_carry, c.pay_link)
   returning id into v_new;
   insert into entries (competition_id, player_id)
   select v_new, id from unnest(coalesce(v_ids, '{}')) id;
@@ -799,7 +836,7 @@ revoke execute on all functions in schema public from public, anon, authenticate
 grant execute on function
   login(text, text), logout(text), get_state(text), submit_pick(text, int),
   sign_up(text, text, text), change_pin(text, text, text), sign_up_status(),
-  admin_set_join_code(text, text),
+  admin_set_join_code(text, text), claim_paid(text), admin_set_pay_link(text, text),
   admin_state(text), admin_save_player(text, text, text, boolean),
   admin_set_entry(text, uuid, boolean, boolean),
   admin_save_round(text, int, text, date, date, timestamptz),
@@ -854,7 +891,7 @@ insert into teams (name, division) values
 ('Salford City','League Two'),('Shrewsbury Town','League Two'),('Swindon Town','League Two'),
 ('Tranmere Rovers','League Two'),('Walsall','League Two'),('York City','League Two');
 
-insert into competitions (name, entry_fee) values ('Last Man Standing 2026/27', 20);
+insert into competitions (name, entry_fee, pay_link) values ('Last Man Standing 2026/27', 20, 'https://monzo.me/matthewlightfoot1');
 
 insert into rounds (competition_id, number, label, window_start, window_end, deadline)
 values (1, 1, 'Boxing Day', '2026-12-26', '2026-12-28', '2026-12-25 18:00:00+00');

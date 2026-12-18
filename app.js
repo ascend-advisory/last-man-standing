@@ -269,6 +269,11 @@ function render() {
   const nav = el('nav', { class: 'tabs' }, tabs.map(([k, label]) =>
     el('button', { class: S.tab === k ? 'on' : '', onclick: () => switchTab(k) }, label)));
 
+  if (st.me.must_pay && c && c.status === 'active') {
+    app.append(el('div', { class: 'wrap' }, header, strip, renderPay()));
+    return;
+  }
+
   let content;
   if (S.tab === 'board') content = renderBoard();
   else if (S.tab === 'rules') content = renderRules();
@@ -292,6 +297,49 @@ function statusBanner() {
   if (c.status === 'won') return el('div', { class: 'banner win' }, el('span', { class: 'big' }, `${c.winner} is the last one standing`), `Wins the ${money(c.pot)} pot.`);
   if (c.status === 'rolled_over') return el('div', { class: 'banner win' }, el('span', { class: 'big' }, 'Everyone left went out'), `The ${money(c.pot)} pot rolls over into a new competition for this group.`);
   return null;
+}
+
+/* ---------------- pay to play ---------------- */
+
+function payUrl(link, fee, name) {
+  if (!link) return '';
+  const ref = `LMS ${name}`;
+  try {
+    const u = new URL(link);
+    if (/(^|\.)monzo\.me$/.test(u.hostname)) {
+      const user = u.pathname.split('/').filter(Boolean)[0];
+      return `https://monzo.me/${user}/${Number(fee).toFixed(2)}?d=${encodeURIComponent(ref)}`;
+    }
+  } catch {}
+  return link;
+}
+
+function renderPay() {
+  const st = S.state, c = st.competition;
+  const url = payUrl(c.pay_link, c.entry_fee, st.me.name);
+  const firstDeadline = (st.rounds[0] || {}).deadline;
+  return el('div', {},
+    el('div', { class: 'card' },
+      el('h2', {}, el('i', { class: 'chip y' }), 'Pay to play'),
+      el('div', { class: 'body' },
+        el('p', { style: 'margin:0 0 6px;font-size:16px' }, el('b', {}, `You're in, ${st.me.name}.`), ` Pay your ${money(c.entry_fee)} entry to unlock the app and make your picks.`),
+        el('p', { class: 'muted small', style: 'margin:0 0 14px' },
+          `It goes into the pot (${money(c.pot)} so far). `,
+          firstDeadline ? `First picks close ${fmtDTFull(firstDeadline)}.` : ''),
+        url ? el('a', { class: 'btn gold', href: url, target: '_blank', rel: 'noopener',
+          style: 'display:block;text-align:center;text-decoration:none;font-size:17px;padding:14px' }, `Pay ${money(c.entry_fee)} with Monzo`) :
+          el('p', { class: 'hint' }, 'Lighty will send you payment details.'),
+        el('p', { class: 'muted small', style: 'margin:8px 0 16px' },
+          'Pay by card, Apple Pay or Google Pay, or in the Monzo app if you have it. You don\'t need a Monzo account. Your name goes in the reference automatically.'),
+        el('button', { class: 'btn', style: 'width:100%;padding:13px', onclick: async () => {
+          const ok = await modal("Paid your £" + Number(c.entry_fee).toFixed(0) + "?",
+            el('p', { class: 'muted', style: 'margin:0' }, "Only tap this once your payment has gone through. Lighty checks every payment against his account, and anyone who hasn't paid gets locked out again."),
+            [{ label: 'Not yet', cls: 'ghost', value: false }, { label: "Yes, I've paid", cls: 'gold', value: true }]);
+          if (!ok) return;
+          try { S.state = await call('claim_paid', { p_token: S.token }); S.tab = 'pick'; render(); toast("Thanks. You're in. Make your pick."); }
+          catch (e) { toast(e.message, true); }
+        } }, "I've paid"))),
+    renderRules());
 }
 
 /* ---------------- my pick ---------------- */
@@ -319,6 +367,10 @@ function renderPick() {
     return el('div', {}, out);
   }
 
+  if (st.me.paid_claimed && !st.me.paid && !st.me.is_admin) {
+    out.push(el('div', { class: 'banner info', style: 'font-weight:500;font-size:13px;padding:9px 12px' },
+      'Thanks for paying. Lighty will confirm it shortly.'));
+  }
   const teams = st.teams;
   const fallback = teams.find(t => t.playable && t.used_round == null);
   const mp = st.my_pick;
@@ -525,7 +577,8 @@ function adminCompetition(A) {
   if (c) {
     body.append(el('div', { class: 'list-row' }, el('div', {}, el('div', { class: 'nm' }, c.name),
       el('div', { class: 'muted small' }, `Entry ${money(c.entry_fee)} · Carried in ${money(c.carried_pot)} · Pot ${money(c.pot)}`),
-      el('div', { class: 'muted small' }, `Paid: ${A.players.filter(p => p.entered && p.paid).length} of ${A.players.filter(p => p.entered).length}`)),
+      el('div', { class: 'muted small' }, `Paid: ${A.players.filter(p => p.entered && p.paid).length} of ${A.players.filter(p => p.entered).length}` +
+        (A.players.some(p => p.entered && p.paid_claimed && !p.paid) ? ` · Says paid, to check: ${A.players.filter(p => p.entered && p.paid_claimed && !p.paid).length}` : ''))),
       el('span', { class: 'status ' + (c.status === 'active' ? 'in' : 'champ') },
         c.status === 'active' ? 'Running' : c.status === 'won' ? `Won by ${c.winner}` : 'Rolled over')));
   }
@@ -550,6 +603,12 @@ function adminCompetition(A) {
         el('label', { class: 'f' }, 'Join code', code),
         el('button', { class: 'btn', onclick: () => act('admin_set_join_code', { p_code: code.value }, code.value.trim() ? 'Join code saved.' : 'Sign-ups switched off.') }, 'Save'),
         c.join_code ? el('button', { class: 'btn ghost', onclick: () => act('admin_set_join_code', { p_code: '' }, 'Sign-ups switched off.') }, 'Turn off') : null),
+      (() => {
+        const pl = el('input', { value: c.pay_link || '', placeholder: 'https://monzo.me/yourname' });
+        return el('div', { class: 'row', style: 'margin-top:8px' },
+          el('label', { class: 'f' }, 'Payment link (players see a Pay button with their name as the reference)', pl),
+          el('button', { class: 'btn', onclick: () => act('admin_set_pay_link', { p_link: pl.value }, 'Payment link saved.') }, 'Save'));
+      })(),
       c.signups_open ? el('div', { class: 'row', style: 'margin-top:8px' },
         el('button', { class: 'btn gold', onclick: () => copyText(invite()) }, 'Copy invite for WhatsApp'),
         el('button', { class: 'btn ghost', onclick: () => copyText(link) }, 'Copy link')) : null));
@@ -705,6 +764,7 @@ function adminPlayers(A) {
       el('div', { class: 'list-row' },
         el('div', {}, el('span', { class: 'nm' }, p.name), p.is_admin ? el('span', { class: 'muted small' }, ' (admin)') : null,
           p.locked ? el('span', { class: 'tag used', style: 'margin-left:6px' }, 'Locked out') : null,
+          p.entered && p.paid_claimed && !p.paid ? el('span', { class: 'tag', style: 'margin-left:6px;background:var(--gold);color:#3d2c00' }, 'Says paid') : null,
           p.eliminated_round ? el('span', { class: 'muted small' }, ` · out R${p.eliminated_round}`) : null),
         el('div', { class: 'row', style: 'align-items:center' },
           el('label', { class: 'cb' }, el('input', { type: 'checkbox', checked: p.entered, onchange: async e => {
