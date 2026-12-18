@@ -82,7 +82,7 @@ Round 1 (Boxing Day, 26/12 to 28/12) is already set up with a deadline of **18:0
 - **Supabase free projects pause after a week with no activity.** The results feed keeps it awake. If you're running it by hand and it pauses over an international break, open the Supabase dashboard and click **Restore project**.
 - **GitHub stops scheduled workflows after 60 days with no changes to the repo.** If the feed stops, open the Actions tab and click the button to re-enable it.
 - **Forgotten PIN?** Go to **Admin > Players > Reset PIN**. Five wrong PINs locks that player out for 15 minutes.
-- **Team names that don't match.** The first feed run links API-Football's team names to the app's 92 clubs and lists any it couldn't match in the log. To fix one, put the API team id from the log into the `api_team_id` column of that club in Supabase's Table Editor (`teams` table).
+- **Team names that don't match.** The first feed run links LiveScore's team names to the app's 92 clubs and lists any it couldn't match in the log. To fix one, put the team id from the log into the `api_team_id` column of that club in Supabase's Table Editor (`teams` table).
 
 ## What's in this folder
 
