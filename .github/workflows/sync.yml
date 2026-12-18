@@ -7,6 +7,15 @@ on:
     - cron: '15 0,7 * * 2'         # Tuesday, after Monday night games
     - cron: '30 8 * * 3,4'         # Wednesday and Thursday: load the coming weekend's fixtures
   workflow_dispatch:               # lets you run it by hand from the Actions tab
+    inputs:
+      test_from:
+        description: 'Test only: show results from this date (YYYY-MM-DD). Leave blank for a normal sync.'
+        required: false
+        default: ''
+      test_to:
+        description: 'Test only: to this date (YYYY-MM-DD)'
+        required: false
+        default: ''
 
 jobs:
   sync:
@@ -22,3 +31,5 @@ jobs:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
           API_FOOTBALL_KEY: ${{ secrets.API_FOOTBALL_KEY }}
+          TEST_FROM: ${{ inputs.test_from }}
+          TEST_TO: ${{ inputs.test_to }}

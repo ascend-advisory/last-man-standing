@@ -60,7 +60,8 @@ export async function run({ env = process.env, fetchFn = fetch, today = new Date
     return text ? JSON.parse(text) : null;
   };
 
-  const season = Number(env.SEASON) || seasonFor(today);
+  const season = Number(env.SEASON) || (env.TEST_FROM ? seasonFor(env.TEST_FROM) : seasonFor(today));
+  if (env.TEST_FROM) return testRun({ env, fetchFn, season, log, sb });
   const addDays = (d, n) => { const x = new Date(d + 'T12:00:00Z'); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
 
   const rounds = (await sb('GET', 'rounds?confirmed=eq.false&select=id,number,window_start,window_end&order=number'))
@@ -126,6 +127,40 @@ export async function run({ env = process.env, fetchFn = fetch, today = new Date
   if (unmatched.size) log(`Could not match these teams (set teams.api_team_id in Supabase if one is ours):\n  ${[...unmatched].join('\n  ')}`);
   if (remaining != null) log(`API-Football requests left today: ${remaining}`);
   return { rounds: rounds.length, fixtures: total, unmatched: [...unmatched] };
+}
+
+// Test mode: show what the feed returns for a past weekend. Reads teams only, saves nothing.
+async function testRun({ env, fetchFn, season, log, sb }) {
+  const from = env.TEST_FROM, to = env.TEST_TO || env.TEST_FROM;
+  log(`TEST RUN for ${from} to ${to} (season ${season}). Nothing is saved.\n`);
+  const teams = (await sb('GET', 'teams?select=id,name,division,api_team_id')).map(t => ({ ...t, api_team_id: null }));
+  const unmatched = new Set(); let n = 0, remaining = null;
+  const verdict = (us, them) => us > them ? 'WON' : 'OUT';
+  for (const lg of LEAGUES) {
+    const r = await fetchFn(`${API}/fixtures?league=${lg.id}&season=${season}&from=${from}&to=${to}&timezone=Europe/London`, { headers: { 'x-apisports-key': env.API_FOOTBALL_KEY } });
+    remaining = r.headers.get('x-ratelimit-requests-remaining') ?? remaining;
+    const data = await r.json();
+    const errs = data.errors && (Array.isArray(data.errors) ? data.errors : Object.values(data.errors));
+    if (!r.ok || (errs && errs.length)) throw new Error(`API-Football error for ${lg.name}: ${(errs && errs.join(' ')) || r.status}`);
+    log(`${lg.name}: ${(data.response || []).length} games`);
+    for (const fx of data.response || []) {
+      const h = matchTeam(fx.teams.home, teams, lg.division), a = matchTeam(fx.teams.away, teams, lg.division);
+      for (const [api, ours] of [[fx.teams.home, h], [fx.teams.away, a]]) {
+        if (ours) ours.api_team_id = api.id; else if (lg.division) unmatched.add(`${api.name} (${lg.name})`);
+      }
+      const ft = fx.score && fx.score.fulltime, st = fx.fixture.status.short;
+      const hn = h ? h.name : fx.teams.home.name + ' [not ours]', an = a ? a.name : fx.teams.away.name + ' [not ours]';
+      let line = `  ${hn} ${ft && ft.home != null ? ft.home + '-' + ft.away : 'v'} ${an} (${st}${st !== 'FT' && ft && ft.home != null ? ', 90 min score shown' : ''})`;
+      if (POSTPONED.includes(st)) line += '  -> both picks: POSTPONED, through';
+      else if (['FT', 'AET', 'PEN'].includes(st) && ft && ft.home != null)
+        line += `  -> pick ${h ? h.name : 'home'}: ${verdict(ft.home, ft.away)}, pick ${a ? a.name : 'away'}: ${verdict(ft.away, ft.home)}`;
+      log(line); n++;
+    }
+  }
+  log(`\n${n} games read.`);
+  log(unmatched.size ? `Teams not matched to our 92 clubs:\n  ${[...unmatched].join('\n  ')}` : 'Every club in the four divisions matched.');
+  if (remaining != null) log(`API-Football requests left today: ${remaining}`);
+  return { test: true, games: n, unmatched: [...unmatched] };
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
