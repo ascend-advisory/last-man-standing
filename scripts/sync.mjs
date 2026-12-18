@@ -46,9 +46,26 @@ export function seasonFor(dateStr) {
 
 const POSTPONED = ['PST', 'CANC', 'ABD'];
 
+async function apiJson(r, what) {
+  const text = await r.text();
+  try { return JSON.parse(text); }
+  catch { throw new Error(`API-Football returned a web page, not data, for ${what} (HTTP ${r.status}). Check API_FOOTBALL_KEY is the key from dashboard.api-football.com.`); }
+}
+
 export async function run({ env = process.env, fetchFn = fetch, today = new Date().toISOString().slice(0, 10), log = console.log } = {}) {
-  const { SUPABASE_URL, SUPABASE_SERVICE_KEY, API_FOOTBALL_KEY } = env;
-  if (!SUPABASE_URL || !SUPABASE_SERVICE_KEY) throw new Error('Missing SUPABASE_URL or SUPABASE_SERVICE_KEY secret.');
+  const SUPABASE_SERVICE_KEY = (env.SUPABASE_SERVICE_KEY || '').trim();
+  const API_FOOTBALL_KEY = (env.API_FOOTBALL_KEY || '').trim();
+  if (!env.SUPABASE_URL || !SUPABASE_SERVICE_KEY) throw new Error('Missing SUPABASE_URL or SUPABASE_SERVICE_KEY secret.');
+  // Accept the project URL with or without a trailing slash or /rest/v1.
+  const SUPABASE_URL = env.SUPABASE_URL.trim().replace(/\/+$/, '').replace(/\/rest\/v1$/, '');
+  if (!/^https:\/\/[a-z0-9]+\.supabase\.co$/.test(SUPABASE_URL)) {
+    throw new Error('SUPABASE_URL should be the Project URL, like https://abcdefgh.supabase.co ' +
+      '(not the dashboard address). Check the secret in GitHub.');
+  }
+  if (!/^(sb_secret_|eyJ)/.test(SUPABASE_SERVICE_KEY)) {
+    throw new Error('SUPABASE_SERVICE_KEY should start with sb_secret_ (or eyJ for an old service_role key). ' +
+      'It looks like a different key was pasted. Check the secret in GitHub.');
+  }
   if (!API_FOOTBALL_KEY) { log('No API_FOOTBALL_KEY set, so nothing to sync. Results are entered by hand in the app.'); return { skipped: true }; }
 
   const sbHead = { apikey: SUPABASE_SERVICE_KEY, 'Content-Type': 'application/json' };
@@ -56,8 +73,9 @@ export async function run({ env = process.env, fetchFn = fetch, today = new Date
   const sb = async (method, path, body, extra = {}) => {
     const r = await fetchFn(`${SUPABASE_URL}/rest/v1/${path}`, { method, headers: { ...sbHead, ...extra }, body: body ? JSON.stringify(body) : undefined });
     const text = await r.text();
-    if (!r.ok) throw new Error(`Supabase ${method} ${path} failed (${r.status}): ${text}`);
-    return text ? JSON.parse(text) : null;
+    if (!r.ok) throw new Error(`Supabase ${method} ${path} failed (${r.status}): ${text.slice(0, 300)}`);
+    try { return text ? JSON.parse(text) : null; }
+    catch { throw new Error(`Supabase ${method} ${path} returned a web page, not data. Check SUPABASE_URL is the Project URL.`); }
   };
 
   const season = Number(env.SEASON) || (env.TEST_FROM ? seasonFor(env.TEST_FROM) : seasonFor(today));
@@ -78,7 +96,7 @@ export async function run({ env = process.env, fetchFn = fetch, today = new Date
       const url = `${API}/fixtures?league=${lg.id}&season=${season}&from=${round.window_start}&to=${round.window_end}&timezone=Europe/London`;
       const r = await fetchFn(url, { headers: { 'x-apisports-key': API_FOOTBALL_KEY } });
       remaining = r.headers.get('x-ratelimit-requests-remaining') ?? remaining;
-      const data = await r.json();
+      const data = await apiJson(r, lg.name);
       const errs = data.errors && (Array.isArray(data.errors) ? data.errors : Object.values(data.errors));
       if (!r.ok || (errs && errs.length)) {
         const msg = (errs && errs.join(' ')) || `HTTP ${r.status}`;
@@ -139,7 +157,7 @@ async function testRun({ env, fetchFn, season, log, sb }) {
   for (const lg of LEAGUES) {
     const r = await fetchFn(`${API}/fixtures?league=${lg.id}&season=${season}&from=${from}&to=${to}&timezone=Europe/London`, { headers: { 'x-apisports-key': env.API_FOOTBALL_KEY } });
     remaining = r.headers.get('x-ratelimit-requests-remaining') ?? remaining;
-    const data = await r.json();
+    const data = await apiJson(r, lg.name);
     const errs = data.errors && (Array.isArray(data.errors) ? data.errors : Object.values(data.errors));
     if (!r.ok || (errs && errs.length)) throw new Error(`API-Football error for ${lg.name}: ${(errs && errs.join(' ')) || r.status}`);
     log(`${lg.name}: ${(data.response || []).length} games`);
