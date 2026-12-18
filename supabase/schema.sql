@@ -677,6 +677,11 @@ to anon, authenticated;
 
 grant execute on function sync_apply_results(int) to service_role;
 
+-- The results feed (service key) reads and writes these tables directly.
+grant usage on schema public to service_role;
+grant select, insert, update, delete on all tables in schema public to service_role;
+grant usage, select on all sequences in schema public to service_role;
+
 -- ---------------------------------------------------------------------
 -- Starting data: 2026/27 clubs, the first competition and round 1
 -- ---------------------------------------------------------------------
