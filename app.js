@@ -325,7 +325,7 @@ function renderPay() {
         el('p', { style: 'margin:0 0 6px;font-size:16px' }, el('b', {}, `You're in, ${st.me.name}.`), ` Pay your ${money(c.entry_fee)} entry to unlock the app and make your picks.`),
         el('p', { class: 'muted small', style: 'margin:0 0 14px' },
           `It goes into the pot (${money(c.pot)} so far). `,
-          firstDeadline ? `First picks close ${fmtDTFull(firstDeadline)}.` : ''),
+          firstDeadline ? `First picks close ${fmtDTFull(firstDeadline)}. Not paid by then and you're out of this one.` : ''),
         url ? el('a', { class: 'btn gold', href: url, target: '_blank', rel: 'noopener',
           style: 'display:block;text-align:center;text-decoration:none;font-size:17px;padding:14px' }, `Pay ${money(c.entry_fee)} with Monzo`) :
           el('p', { class: 'hint' }, 'Lighty will send you payment details.'),

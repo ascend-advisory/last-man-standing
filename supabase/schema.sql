@@ -202,8 +202,14 @@ begin
   for r in select * from rounds
             where competition_id = p_comp and not autopicked and deadline <= now()
             order by number for update loop
+    -- Pay before you play: anyone still unpaid (and not saying they've paid) at a deadline
+    -- is dropped if they have no picks yet, and is never auto-picked.
+    delete from entries en
+     where en.competition_id = p_comp and _must_pay(p_comp, en.player_id)
+       and not exists (select 1 from picks pk join rounds rr on rr.id = pk.round_id
+                        where rr.competition_id = p_comp and pk.player_id = en.player_id);
     for e in select * from entries where competition_id = p_comp loop
-      if _alive(p_comp, e.player_id, r.number)
+      if _alive(p_comp, e.player_id, r.number) and not _must_pay(p_comp, e.player_id)
          and not exists (select 1 from picks where round_id = r.id and player_id = e.player_id) then
         select t.id into v_team from teams t
          where not _team_used(p_comp, e.player_id, t.id, r.id)
