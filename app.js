@@ -367,6 +367,10 @@ function renderPick() {
     return el('div', {}, out);
   }
 
+  if (st.me.free_entry && !st.me.is_admin) {
+    out.push(el('div', { class: 'banner info', style: 'font-weight:500;font-size:13px;padding:9px 12px' },
+      "You're in free: you made the final week of the last competition."));
+  }
   if (st.me.paid_claimed && !st.me.paid && !st.me.is_admin) {
     out.push(el('div', { class: 'banner info', style: 'font-weight:500;font-size:13px;padding:9px 12px' },
       'Thanks for paying. Lighty will confirm it shortly.'));
@@ -542,7 +546,7 @@ function renderRules() {
         "The app won't let you pick a game that's already been postponed."], 11),
       sec('g', 'Winning', [
         'The last person left wins the pot.',
-        'If everyone left goes out in the same week, the pot rolls over into a new competition. Only players from this one can enter it, at £20 each, and every team is available again.',
+        'If everyone left goes out in the same week, the pot rolls over into a new competition. Only players from this one can enter it. Those who went out in that final week get in free; everyone else pays £20. Every team is available again.',
         "The app shows everyone's picks each week and which teams you've used."], 13),
       el('p', { style: 'margin:16px 0 0' }, el('a', { href: 'rules.pdf', target: '_blank', rel: 'noopener' }, 'Download the rules (PDF)'))));
 }
@@ -578,7 +582,8 @@ function adminCompetition(A) {
     body.append(el('div', { class: 'list-row' }, el('div', {}, el('div', { class: 'nm' }, c.name),
       el('div', { class: 'muted small' }, `Entry ${money(c.entry_fee)} · Carried in ${money(c.carried_pot)} · Pot ${money(c.pot)} received` +
         (Number(c.pot_due) > 0 ? ` · ${money(c.pot_due)} still to collect` : '')),
-      el('div', { class: 'muted small' }, `Paid: ${A.players.filter(p => p.entered && p.paid).length} of ${A.players.filter(p => p.entered).length}` +
+      el('div', { class: 'muted small' }, `Paid: ${A.players.filter(p => p.entered && p.paid && !p.free_entry).length} of ${A.players.filter(p => p.entered && !p.free_entry).length}` +
+        (A.players.some(p => p.entered && p.free_entry) ? ` · Free entry: ${A.players.filter(p => p.entered && p.free_entry).length}` : '') +
         (A.players.some(p => p.entered && p.paid_claimed && !p.paid) ? ` · Says paid, to check: ${A.players.filter(p => p.entered && p.paid_claimed && !p.paid).length}` : ''))),
       el('span', { class: 'status ' + (c.status === 'active' ? 'in' : 'champ') },
         c.status === 'active' ? 'Running' : c.status === 'won' ? `Won by ${c.winner}` : 'Rolled over')));
@@ -617,14 +622,17 @@ function adminCompetition(A) {
   if (!c || c.status !== 'active') {
     const rolled = c && c.status === 'rolled_over';
     const entered = new Set(A.players.filter(p => p.entered).map(p => p.id));
+    const lastOut = Math.max(0, ...A.players.filter(p => p.entered && p.eliminated_round).map(p => p.eliminated_round));
+    const finalist = p => rolled && lastOut > 0 && p.eliminated_round === lastOut;
     const name = el('input', { value: rolled ? 'Last Man Standing (rollover)' : 'Last Man Standing' });
     const fee = el('input', { type: 'number', min: '0', step: '1', value: c ? c.entry_fee : 20 });
     const boxes = A.players
       .filter(p => !rolled || entered.has(p.id))
-      .map(p => el('label', { class: 'cb', style: 'margin:0 12px 6px 0' }, el('input', { type: 'checkbox', value: p.id, checked: entered.has(p.id) || !c }), p.name));
+      .map(p => el('label', { class: 'cb', style: 'margin:0 12px 6px 0' }, el('input', { type: 'checkbox', value: p.id, checked: entered.has(p.id) || !c }), p.name,
+        finalist(p) ? el('span', { class: 'muted small' }, ' (free entry)') : null));
     body.append(el('div', { style: 'margin-top:12px' },
       el('div', { class: 'nm', style: 'font-weight:700' }, 'Start a new competition'),
-      rolled ? el('p', { class: 'muted small' }, `${money(c.pot)} carries over. Only players from the last competition can join.`) : null,
+      rolled ? el('p', { class: 'muted small' }, `${money(c.pot)} carries over. Only players from the last competition can join. Those who went out in the final week get in free; everyone else pays ${money(c.entry_fee)}.`) : null,
       el('div', { class: 'row' }, el('label', { class: 'f' }, 'Name', name), el('label', { class: 'f', style: 'flex:0 0 110px' }, 'Entry (£)', fee)),
       el('div', { style: 'margin:10px 0' }, boxes),
       el('button', { class: 'btn gold', onclick: () => {
@@ -765,6 +773,7 @@ function adminPlayers(A) {
       el('div', { class: 'list-row' },
         el('div', {}, el('span', { class: 'nm' }, p.name), p.is_admin ? el('span', { class: 'muted small' }, ' (admin)') : null,
           p.locked ? el('span', { class: 'tag used', style: 'margin-left:6px' }, 'Locked out') : null,
+          p.entered && p.free_entry ? el('span', { class: 'tag', style: 'margin-left:6px' }, 'Free entry') : null,
           p.entered && p.paid_claimed && !p.paid ? el('span', { class: 'tag', style: 'margin-left:6px;background:var(--gold);color:#3d2c00' }, 'Says paid') : null,
           p.eliminated_round ? el('span', { class: 'muted small' }, ` · out R${p.eliminated_round}`) : null),
         el('div', { class: 'row', style: 'align-items:center' },

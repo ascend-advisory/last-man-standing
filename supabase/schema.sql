@@ -39,6 +39,7 @@ create table entries (
   player_id        uuid not null references players on delete cascade,
   paid             boolean not null default false,
   paid_claimed     boolean not null default false,   -- player tapped "I've paid", not yet checked
+  free_entry       boolean not null default false,   -- went out in the final week of a rolled-over competition
   eliminated_round int,
   primary key (competition_id, player_id)
 );
@@ -142,14 +143,14 @@ $$;
 -- The pot is money actually received: entries ticked as Paid, plus any carried-over pot.
 create or replace function _pot(p_comp int) returns numeric
 language sql stable security definer set search_path = public, extensions as $$
-  select c.carried_pot + c.entry_fee * (select count(*) from entries e where e.competition_id = c.id and e.paid)
+  select c.carried_pot + c.entry_fee * (select count(*) from entries e where e.competition_id = c.id and e.paid and not e.free_entry)
     from competitions c where c.id = p_comp
 $$;
 
 -- Entry fees still to collect (entered but not ticked as Paid).
 create or replace function _pot_due(p_comp int) returns numeric
 language sql stable security definer set search_path = public, extensions as $$
-  select c.entry_fee * (select count(*) from entries e where e.competition_id = c.id and not e.paid)
+  select c.entry_fee * (select count(*) from entries e where e.competition_id = c.id and not e.paid and not e.free_entry)
     from competitions c where c.id = p_comp
 $$;
 
@@ -272,7 +273,7 @@ create or replace function _must_pay(p_comp int, p_player uuid) returns boolean
 language sql stable security definer set search_path = public, extensions as $$
   select exists (select 1 from entries e join players p on p.id = e.player_id
                   where e.competition_id = p_comp and e.player_id = p_player
-                    and not p.is_admin and not e.paid and not e.paid_claimed)
+                    and not p.is_admin and not e.paid and not e.paid_claimed and not e.free_entry)
 $$;
 
 -- ---------------------------------------------------------------------
@@ -335,6 +336,7 @@ begin
       'entered', exists (select 1 from entries where competition_id = c.id and player_id = me.id),
       'paid', coalesce((select paid from entries where competition_id = c.id and player_id = me.id), false),
       'paid_claimed', coalesce((select paid_claimed from entries where competition_id = c.id and player_id = me.id), false),
+      'free_entry', coalesce((select free_entry from entries where competition_id = c.id and player_id = me.id), false),
       'must_pay', _must_pay(c.id, me.id),
       'alive', case when v_open.id is not null then _alive(c.id, me.id, v_open.number)
                     else exists (select 1 from entries where competition_id = c.id and player_id = me.id
@@ -534,6 +536,7 @@ begin
         'id', p.id, 'name', p.name, 'is_admin', p.is_admin,
         'entered', e.player_id is not null, 'paid', coalesce(e.paid, false),
         'paid_claimed', coalesce(e.paid_claimed, false),
+        'free_entry', coalesce(e.free_entry, false),
         'eliminated_round', e.eliminated_round,
         'locked', p.locked_until is not null and p.locked_until > now()) order by lower(p.name))
       from players p left join entries e on e.player_id = p.id and e.competition_id = c.id), '[]'::json),
@@ -808,8 +811,12 @@ begin
   insert into competitions (name, entry_fee, carried_pot, pay_link)
   values (coalesce(nullif(trim(p_name), ''), 'Last Man Standing'), coalesce(p_entry_fee, 20), v_carry, c.pay_link)
   returning id into v_new;
-  insert into entries (competition_id, player_id)
-  select v_new, id from unnest(coalesce(v_ids, '{}')) id;
+  -- Rollover: whoever went out in the final week gets in free (their money is already in the carried pot).
+  insert into entries (competition_id, player_id, free_entry)
+  select v_new, u.pid, coalesce(c.status = 'rolled_over', false) and exists (
+           select 1 from entries pe where pe.competition_id = c.id and pe.player_id = u.pid
+              and pe.eliminated_round = (select max(x.eliminated_round) from entries x where x.competition_id = c.id))
+    from unnest(coalesce(v_ids, '{}')) as u(pid);
 end $$;
 
 -- ---------------------------------------------------------------------

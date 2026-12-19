@@ -82,7 +82,7 @@ What's left for you:
 - Use **Copy for WhatsApp** on the board to post each round's results to the group.
 - Step in if needed: change a result or a pick in **Admin > Rounds**, **Reopen round** to undo a confirmation, or **Edit** a round's dates and deadline.
 
-If everyone left goes out in the same round, the competition shows as rolled over and no new round is created. Start the next one from **Admin > Competition**. The pot carries across, and only players from the last competition can be ticked. Once it's started, its first round is set up automatically.
+If everyone left goes out in the same round, the competition shows as rolled over and no new round is created. Start the next one from **Admin > Competition**. The pot carries across, and only players from the last competition can be ticked. Anyone who went out in the final week is marked **(free entry)**: they skip the pay screen and don't add to the pot, since their £20 is already in the carried pot. Everyone else pays as normal. Once it's started, its first round is set up automatically.
 
 Round 1 (Boxing Day, 26/12 to 28/12) is already set up with a deadline of **18:00 on Friday 25/12**.
 
