@@ -219,9 +219,17 @@ export async function run({ env = process.env, fetchFn = fetch, today = new Date
       }
     }
     const withSnap = rows.filter(r => 'home_pos' in r), plain = rows.filter(r => !('home_pos' in r));
+    const save = batch => sb('POST', 'fixtures?on_conflict=id', batch, { Prefer: 'resolution=merge-duplicates,return=minimal' });
     for (const batch of [withSnap, plain]) {
       batch.forEach(r => delete r._feed);
-      if (batch.length) await sb('POST', 'fixtures?on_conflict=id', batch, { Prefer: 'resolution=merge-duplicates,return=minimal' });
+      if (!batch.length) continue;
+      try { await save(batch); }
+      catch (e) {
+        // Database not yet updated for positions and form: save the fixtures without them.
+        if (batch !== withSnap || !/home_pos|home_form|away_pos|away_form|column/i.test(e.message)) throw e;
+        log('Positions and form not saved (database needs migration 008). Fixtures saved without them.');
+        await save(batch.map(({ home_pos, away_pos, home_form, away_form, ...r }) => r));
+      }
     }
 
     // A game moved outside the weekend no longer appears in it: treat it as postponed.
