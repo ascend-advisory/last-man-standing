@@ -104,3 +104,7 @@ Round 1 (Boxing Day, 26/12 to 28/12) is already set up with a deadline of **18:0
 | `supabase/schema.sql` | The database, game logic and the 2026/27 clubs |
 | `scripts/sync.mjs` | Pulls fixtures and results from LiveScore |
 | `.github/workflows/sync.yml` | Runs the sync on a schedule |
+
+## Match details on the board
+
+Tap any revealed pick on **The board** to see the opponent, home or away, both sides' league position and their last five league results. The sync reads each division's table from LiveScore and saves the position and form on each fixture until kick-off, then freezes it, so older rounds show how teams stood going into that game. If a table can't be read, the sync carries on and the card shows what it has.

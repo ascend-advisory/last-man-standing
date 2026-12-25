@@ -480,7 +480,8 @@ function renderBoard() {
         const pk = p.picks.find(x => x.round === r.number);
         if (!r.revealed && !p.is_me) return el('td', {}, p.picked_open ? el('span', { class: 'cell hidden' }, 'Picked') : (p.sort_alive ? '-' : ''));
         if (!pk) return el('td', {}, '');
-        return el('td', {}, el('span', { class: 'cell ' + pk.result, title: pk.auto ? 'Given automatically' : '' }, pk.team, pk.auto ? el('sup', {}, 'auto') : null));
+        return el('td', {}, el('button', { class: 'cell tap ' + pk.result, title: 'Match details', onclick: () => matchCard(p.name, pk) },
+          pk.team, pk.auto ? el('sup', {}, 'auto') : null));
       }),
       el('td', {}, status));
   });
@@ -496,6 +497,49 @@ function renderBoard() {
       lastRevealed() ? el('div', { style: 'margin-top:12px' },
         el('button', { class: 'btn ghost sm', onclick: () => copyText(summaryText(lastRevealed())) }, 'Copy latest round for WhatsApp')) : null)));
   return el('div', {}, out);
+}
+
+const ordinal = n => n + (n % 100 >= 11 && n % 100 <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] || 'th');
+const STATUS_TEXT = { NS: 'Not started', FT: 'Full time', AET: 'After extra time', PEN: 'After penalties', PST: 'Postponed', CANC: 'Cancelled', ABD: 'Abandoned' };
+
+function formBadges(form) {
+  if (!form) return el('span', { class: 'muted small' }, 'No form yet');
+  return el('span', { class: 'form' }, form.split('').map(r => el('i', { class: 'f' + r }, r)));
+}
+
+// Tap a pick on the board: who they played, where, and how both sides were going in.
+function matchCard(player, pk) {
+  const m = pk.match;
+  let body;
+  if (!m) body = el('p', {}, "This game's details haven't loaded yet.");
+  else {
+    const side = home => {
+      const picked = home === m.is_home;
+      const pos = home ? m.home_pos : m.away_pos, div = home ? m.home_div : m.away_div;
+      return el('div', { class: 'mc-team' + (picked ? ' picked' : '') },
+        el('div', { class: 'mc-top' },
+          el('span', { class: 'mc-ha' }, home ? 'Home' : 'Away'),
+          el('span', { class: 'mc-nm' }, home ? m.home : m.away),
+          picked ? el('span', { class: 'tag' }, 'Picked') : null),
+        el('div', { class: 'mc-stats' },
+          el('span', {}, pos ? `${ordinal(pos)} in ${div === 'Premier League' || div === 'Championship' ? 'the ' + div : div || 'the league'}` : div ? div : 'Outside the four divisions'),
+          formBadges(home ? m.home_form : m.away_form)));
+    };
+    const played = m.home_90 != null;
+    const opp = m.is_home ? m.away : m.home;
+    body = el('div', {},
+      el('p', { class: 'muted small', style: 'margin:0 0 10px' },
+        `${m.competition} · ${fmtDTFull(m.kickoff)}`),
+      el('p', { style: 'margin:0 0 12px;font-weight:600' },
+        `${pk.team} ${m.is_home ? 'at home to' : 'away at'} ${opp}`),
+      side(true), side(false),
+      el('p', { class: 'muted small', style: 'margin:12px 0 0' },
+        played ? `${m.home} ${m.home_90}-${m.away_90} ${m.away} after 90 minutes` + (m.status !== 'FT' ? ` (${(STATUS_TEXT[m.status] || m.status).toLowerCase()})` : '') + '.'
+               : (STATUS_TEXT[m.status] || m.status || 'Not started') + '.'),
+      el('p', { class: 'muted small', style: 'margin:4px 0 0' }, 'Position and last five league results going into the game, oldest first.'));
+  }
+  modal(`${pk.team}`, el('div', {}, el('p', { class: 'muted', style: 'margin:0 0 10px' }, `${player}'s pick, round ${pk.round}${pk.auto ? ' (given automatically)' : ''}`), body),
+    [{ label: 'Close', cls: 'ghost', value: null }]);
 }
 
 function lastRevealed() {

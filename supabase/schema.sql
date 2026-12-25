@@ -82,6 +82,10 @@ create table fixtures (
   status       text,                         -- NS, FT, AET, PEN, PST, CANC, ABD ...
   home_90      int,                          -- score at 90 minutes
   away_90      int,
+  home_pos     smallint,                     -- league position and last-5 form going into the game
+  away_pos     smallint,                     -- (snapshotted by the sync until kick-off)
+  home_form    text,                         -- e.g. 'WWDLW', oldest first
+  away_form    text,
   updated_at   timestamptz not null default now()
 );
 create index fixtures_round_idx on fixtures (round_id);
@@ -268,6 +272,20 @@ language sql stable security definer set search_path = public, extensions as $$
    order by _is_postponed(f.status), f.kickoff limit 1
 $$;
 
+-- The game a picked team played in that round, for the board's match details.
+create or replace function _fixture_json(p_round int, p_team int) returns json
+language sql stable security definer set search_path = public, extensions as $$
+  select json_build_object('competition', f.competition, 'kickoff', f.kickoff, 'status', f.status,
+           'is_home', f.home_team_id = p_team, 'home', f.home_name, 'away', f.away_name,
+           'home_90', f.home_90, 'away_90', f.away_90, 'home_pos', f.home_pos, 'away_pos', f.away_pos,
+           'home_form', f.home_form, 'away_form', f.away_form,
+           'home_div', (select division from teams where id = f.home_team_id),
+           'away_div', (select division from teams where id = f.away_team_id))
+    from fixtures f
+   where f.round_id = p_round and p_team in (f.home_team_id, f.away_team_id)
+   order by _is_postponed(f.status), f.kickoff limit 1
+$$;
+
 -- Entered, not admin, and hasn't paid or said they've paid: the app shows the pay screen.
 create or replace function _must_pay(p_comp int, p_player uuid) returns boolean
 language sql stable security definer set search_path = public, extensions as $$
@@ -367,7 +385,8 @@ begin
                          and pk.result = 'out' and r.deadline <= now())) as sort_alive,
                    (v_open.id is not null and exists (select 1 from picks where round_id = v_open.id and player_id = pl.id)) as picked_open,
                    coalesce((select json_agg(json_build_object(
-                        'round', r.number, 'team', t.name, 'result', pk.result, 'auto', pk.auto) order by r.number)
+                        'round', r.number, 'team', t.name, 'result', pk.result, 'auto', pk.auto,
+                        'match', _fixture_json(r.id, pk.team_id)) order by r.number)
                       from picks pk join rounds r on r.id = pk.round_id join teams t on t.id = pk.team_id
                      where r.competition_id = c.id and pk.player_id = pl.id
                        and (r.deadline <= now() or pl.id = me.id)), '[]'::json) as picks

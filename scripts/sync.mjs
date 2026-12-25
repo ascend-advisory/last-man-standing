@@ -93,6 +93,62 @@ export async function readDay(day, fetchFn) {
   return games;
 }
 
+// League tables: each division's page on the same feed carries the season's games and a table.
+const STAGE = 'https://prod-public-api.livescore.com/v1/api/app/stage/soccer/england';
+const LEAGUES = { 'Premier League': 'premier-league', 'Championship': 'championship', 'League One': 'league-1', 'League Two': 'league-2' };
+
+// From one division's page: feed team id -> { pos, form }. Form is the last five league
+// results, oldest first (e.g. 'WWDLW'), worked out from the games. Position comes from the
+// feed's own table (which includes any points deductions), or is worked out from the games
+// if the table isn't there or doesn't line up.
+export function buildTable(data) {
+  const games = [];
+  for (const st of (data && data.Stages) || []) for (const e of st.Events || []) {
+    if (e.Eps !== 'FT' || !e.T1 || !e.T2 || !e.T1[0] || !e.T2[0]) continue;
+    const h = num(e.Tr1), a = num(e.Tr2);
+    if (h === null || a === null) continue;
+    games.push({ at: String(e.Esd || ''), h: Number(e.T1[0].ID), a: Number(e.T2[0].ID), hs: h, as: a });
+  }
+  games.sort((x, y) => x.at.localeCompare(y.at));
+  const rec = new Map();
+  const get = id => { if (!rec.has(id)) rec.set(id, { id, pts: 0, gd: 0, gf: 0, res: [] }); return rec.get(id); };
+  for (const g of games) {
+    const H = get(g.h), A = get(g.a);
+    const r = g.hs > g.as ? ['W', 'L'] : g.hs < g.as ? ['L', 'W'] : ['D', 'D'];
+    H.res.push(r[0]); A.res.push(r[1]);
+    H.pts += r[0] === 'W' ? 3 : r[0] === 'D' ? 1 : 0; A.pts += r[1] === 'W' ? 3 : r[1] === 'D' ? 1 : 0;
+    H.gd += g.hs - g.as; A.gd += g.as - g.hs; H.gf += g.hs; A.gf += g.as;
+  }
+  const worked = [...rec.values()].sort((x, y) => y.pts - x.pts || y.gd - x.gd || y.gf - x.gf);
+  const pos = new Map(worked.map((t, i) => [t.id, i + 1]));
+  try {
+    const tables = (data.LeagueTable && data.LeagueTable.L && data.LeagueTable.L[0] && data.LeagueTable.L[0].Tables) || [];
+    const overall = tables.find(t => Number(t.LTT) === 1) || tables[0];
+    const rows = (overall && overall.team) || [];
+    const feedPos = new Map(rows.map(r => [Number(r.Tid), Number(r.rnk)]).filter(([id, n]) => id && n));
+    const overlap = [...feedPos.keys()].filter(id => rec.has(id)).length;
+    if (feedPos.size >= 10 && overlap >= Math.min(rec.size, feedPos.size) * 0.8) { pos.clear(); feedPos.forEach((n, id) => pos.set(id, n)); }
+  } catch { /* fall back to the worked-out table */ }
+  const out = new Map();
+  for (const id of new Set([...pos.keys(), ...rec.keys()]))
+    out.set(id, { pos: pos.get(id) ?? null, form: rec.has(id) ? rec.get(id).res.slice(-5).join('') || null : null });
+  return out;
+}
+
+// All four divisions in one map. A division that fails is skipped and logged; it never stops the sync.
+export async function readTables(fetchFn, log = () => {}) {
+  const all = new Map();
+  for (const [div, slug] of Object.entries(LEAGUES)) {
+    try {
+      const r = await fetchFn(`${STAGE}/${slug}/0?MD=1`, { headers: { 'User-Agent': 'Mozilla/5.0 (last-man-standing results sync)', Accept: 'application/json' } });
+      const t = buildTable(JSON.parse(await r.text()));
+      if (!t.size) throw new Error('no table');
+      t.forEach((v, k) => all.set(k, v));
+    } catch (e) { log(`League table for ${div} not available (${e.message}). Positions and form left as they were.`); }
+  }
+  return all;
+}
+
 // A game is checked for a result from this many minutes after kick-off
 // (90 minutes plus half-time and stoppage time), every 15 minutes until it has one.
 const FINISH_AFTER_MIN = 110;
@@ -128,6 +184,7 @@ export async function run({ env = process.env, fetchFn = fetch, today = new Date
   const nowMs = now ? new Date(now).getTime() : Date.now();
   const teams = await sb('GET', 'teams?select=id,name,division,api_team_id');
   const unmatched = new Set();
+  let tables = null; // read once per run, only on a full sync
 
   // Load one round's fixtures (all its days, or only some) and work out pick results.
   const syncRound = async (round, onlyDays) => {
@@ -144,7 +201,7 @@ export async function run({ env = process.env, fetchFn = fetch, today = new Date
           if (!ours && g.division) unmatched.add(`${ft.name} (${g.competition}, id ${ft.id})`);
         }
         if (!home && !away) continue; // cup tie between two clubs outside the four divisions
-        rows.push({
+        rows.push({ _feed: [g.home.id, g.away.id],
           id: g.id, round_id: round.id, competition: g.competition, kickoff: g.kickoff,
           home_team_id: home ? home.id : null, away_team_id: away ? away.id : null,
           home_name: home ? home.name : g.home.name, away_name: away ? away.name : g.away.name,
@@ -152,7 +209,20 @@ export async function run({ env = process.env, fetchFn = fetch, today = new Date
         });
       }
     }
-    if (rows.length) await sb('POST', 'fixtures?on_conflict=id', rows, { Prefer: 'resolution=merge-duplicates,return=minimal' });
+    // Positions and form going into the game: refreshed on full syncs until kick-off, then frozen.
+    if (!onlyDays && rows.some(r => Date.parse(r.kickoff) > nowMs)) {
+      if (!tables) tables = await readTables(fetchFn, log);
+      if (tables.size) for (const r of rows) {
+        if (!(Date.parse(r.kickoff) > nowMs)) continue;
+        const [h, a] = r._feed.map(id => tables.get(id) || {});
+        Object.assign(r, { home_pos: h.pos ?? null, away_pos: a.pos ?? null, home_form: h.form ?? null, away_form: a.form ?? null });
+      }
+    }
+    const withSnap = rows.filter(r => 'home_pos' in r), plain = rows.filter(r => !('home_pos' in r));
+    for (const batch of [withSnap, plain]) {
+      batch.forEach(r => delete r._feed);
+      if (batch.length) await sb('POST', 'fixtures?on_conflict=id', batch, { Prefer: 'resolution=merge-duplicates,return=minimal' });
+    }
 
     // A game moved outside the weekend no longer appears in it: treat it as postponed.
     // Only on a full sync, which reads every day of the round.
@@ -296,6 +366,12 @@ async function testRun({ from, to, fetchFn, log, sb }) {
     }
   }
   log(`\n${n} games read. ${seenClubs.size} of our 92 clubs played.`);
+  const tables = await readTables(fetchFn, log);
+  const byFeed = new Map(teams.filter(t => t.api_team_id != null).map(t => [t.api_team_id, t]));
+  const shown = [...tables.entries()].filter(([id]) => byFeed.has(id));
+  log(`League tables: ${tables.size} clubs read, ${shown.length} matched to ours.`);
+  for (const [id, v] of shown.sort((x, y) => byFeed.get(x[0]).division.localeCompare(byFeed.get(y[0]).division) || (x[1].pos ?? 99) - (y[1].pos ?? 99)).slice(0, 8))
+    log(`  ${byFeed.get(id).name} (${byFeed.get(id).division}): position ${v.pos ?? '?'}, last five ${v.form || '?'}`);
   log(unmatched.size ? `Teams not matched to our 92 clubs:\n  ${[...unmatched].join('\n  ')}` : 'Every club in the four divisions matched.');
   return { test: true, games: n, clubs: seenClubs.size, unmatched: [...unmatched] };
 }
